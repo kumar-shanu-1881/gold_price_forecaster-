@@ -2,18 +2,18 @@
 venv/
 .venv/
 env/
+ENV/
 
-# Python cache & compiled files
+# Python bytecode & caches
 __pycache__/
 *.py[cod]
 *$py.class
-*.egg-info/
 .pytest_cache/
 
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
 
-# Environment & secrets
+# Environment variables & secrets
 .env
 .streamlit/secrets.toml
 

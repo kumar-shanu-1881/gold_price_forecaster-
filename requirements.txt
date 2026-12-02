@@ -3,9 +3,10 @@ pandas
 numpy
 scikit-learn
 xgboost
-joblib
+lightgbm
 streamlit
 plotly
+joblib
 statsmodels
 matplotlib
 seaborn
