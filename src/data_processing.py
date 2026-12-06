@@ -2,8 +2,8 @@ import os
 import pandas as pd
 import yfinance as yf
 
-# Market tickers from Yahoo Finance
-TICKERS = {
+# ===== Yahoo Finance Tickers =====
+ticker_dict = {
     "gold": "GC=F",
     "dxy": "DX-Y.NYB",
     "yield_10y": "^TNX",
@@ -12,53 +12,73 @@ TICKERS = {
     "usdinr": "USDINR=X",
 }
 
-
-def fetch_fred_series(series_id):
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    s = pd.read_csv(url, index_col=0, parse_dates=True, na_values=".").iloc[:, 0]
-    return s.dropna()
+# old_start = "2010-01-01"   # tried 2010 first, changed to 2005 for more training rows
 
 
-def fetch_and_clean_data(start_date="2005-01-01", save_path="data/cleaned_data.csv"):
-    print(f"Fetching market data from {start_date}...")
-    raw = yf.download(list(TICKERS.values()), start=start_date, auto_adjust=True, progress=False)
+def download_fred_data(series_name):
+    fred_url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + series_name
+    fred_df = pd.read_csv(fred_url, index_col=0, parse_dates=True, na_values=".")
+    # print(fred_df.tail(3))
+    clean_col = fred_df.iloc[:, 0].dropna()
+    return clean_col
 
-    # Grab just the Close prices (yfinance returns MultiIndex for multiple tickers)
-    df = raw["Close"].copy() if isinstance(raw.columns, pd.MultiIndex) else raw.copy()
 
-    # Rename ticker codes to readable column names and fix column order
-    df.rename(columns={v: k for k, v in TICKERS.items()}, inplace=True)
-    df = df[list(TICKERS.keys())]
+def get_and_save_data(start_day="2005-01-01", output_file="data/cleaned_data.csv"):
+    print(f"Downloading market data from {start_day}...")
 
-    # Align market data to Friday close and fill holiday gaps
-    weekly_df = df.resample("W-FRI").last().ffill()
+    ticker_codes = list(ticker_dict.values())
+    downloaded_data = yf.download(ticker_codes, start=start_day, auto_adjust=True, progress=False)
+    # print("raw shape:", downloaded_data.shape)
 
-    # Pull US Real GDP (quarterly) and Core PCE Index (monthly) from FRED
-    print("Fetching US GDP and Core PCE inflation from FRED...")
-    us_gdp = fetch_fred_series("GDPC1")
-    core_pce_index = fetch_fred_series("PCEPILFE")
+    if isinstance(downloaded_data.columns, pd.MultiIndex):
+        price_df = downloaded_data["Close"].copy()
+    else:
+        price_df = downloaded_data.copy()
 
-    # Convert Core PCE index to YoY inflation rate (%)
-    core_pce_yoy = core_pce_index.pct_change(12) * 100
+    # renaming columns manually so i don't get confused later
+    price_df = price_df.rename(columns={
+        "GC=F": "gold",
+        "DX-Y.NYB": "dxy",
+        "^TNX": "yield_10y",
+        "^VIX": "vix",
+        "SI=F": "silver",
+        "USDINR=X": "usdinr",
+    })
 
-    # Combine macro series onto the weekly index using forward-fill (no lookahead bias)
-    weekly_df["us_gdp"] = us_gdp.reindex(weekly_df.index, method="ffill")
-    weekly_df["core_pce_rate"] = core_pce_yoy.reindex(weekly_df.index, method="ffill")
+    price_df = price_df[["gold", "dxy", "yield_10y", "vix", "silver", "usdinr"]]
 
-    weekly_df = weekly_df.dropna()
-    weekly_df.index.name = "Date"
+    # convert daily to weekly friday close (fill holidays)
+    weekly_data = price_df.resample("W-FRI").last().ffill()
 
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
-    weekly_df.to_csv(save_path)
-    return weekly_df
+
+    # ===== Macro Data from FRED =====
+    print("Getting GDP and Core PCE from FRED...")
+    gdp_data = download_fred_data("GDPC1")
+    pce_index_data = download_fred_data("PCEPILFE")
+
+    pce_yearly_pct = pce_index_data.pct_change(12) * 100
+
+    # forward fill macro values onto friday dates
+    weekly_data["us_gdp"] = gdp_data.reindex(weekly_data.index, method="ffill")
+    weekly_data["core_pce_rate"] = pce_yearly_pct.reindex(weekly_data.index, method="ffill")
+
+    weekly_data = weekly_data.dropna()
+    weekly_data.index.name = "Date"
+
+    folder_path = os.path.dirname(output_file)
+    if folder_path:
+        os.makedirs(folder_path, exist_ok=True)
+
+    weekly_data.to_csv(output_file)
+    return weekly_data
 
 
 if __name__ == "__main__":
-    out_file = "data/cleaned_data.csv"
-    data = fetch_and_clean_data(save_path=out_file)
+    csv_path = "data/cleaned_data.csv"
+    final_data = get_and_save_data(output_file=csv_path)
 
-    print(f"Saved {len(data)} weekly rows to {out_file}")
-    print(f"Date range: {data.index.min().date()} -> {data.index.max().date()}")
-    print(f"Nulls left: {data.isna().sum().sum()}")
-    print("\First 5 rows:")
-    print(data.head().round(2))
+    print("Saved", len(final_data), "rows to", csv_path)
+    print("Dates:", final_data.index.min().date(), "to", final_data.index.max().date())
+    print("Nulls:", final_data.isna().sum().sum())
+    print(final_data.head().round(2))
+    # print(final_data.tail().round(2))
