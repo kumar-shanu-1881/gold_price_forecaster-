@@ -2,107 +2,137 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from api import TROY_OZ_TO_10G, get_weekly_forecast, load_data
-from src.data_processing import fetch_and_clean_data
+from api import oz_to_10g, predict_next_week, read_gold_csv
+from src.data_processing import get_and_save_data
 
 
-def render_main_ui():
+def show_dashboard():
     st.title("Weekly Gold Price Forecaster")
-    st.caption("Macro-Driven Time Series Forecasting with Quantile Regression")
+    st.caption("Next week gold price prediction using market and US macro data")
 
-    # Top controls
-    col_mode, col_curr, col_btn = st.columns([2, 2, 1])
-    mode = col_mode.radio("Input Mode", ["Auto-Fetch Latest", "Manual What-If"], horizontal=True)
-    currency = col_curr.radio("Currency", ["USD / oz", "INR / 10g"], horizontal=True)
+    top_col1, top_col2, top_col3 = st.columns([2, 2, 1])
+    input_mode = top_col1.radio("Input Mode", ["Auto-Fetch Latest", "Manual What-If"], horizontal=True)
+    money_unit = top_col2.radio("Currency", ["USD / oz", "INR / 10g"], horizontal=True)
 
-    if col_btn.button("Refresh Data"):
-        with st.spinner("Fetching latest Yahoo Finance & FRED data..."):
-            fetch_and_clean_data()
-        st.success("Market data updated.")
+    if top_col3.button("Refresh Data"):
+        with st.spinner("Fetching latest data from Yahoo Finance & FRED..."):
+            get_and_save_data()
+        st.success("Data updated!")
         st.rerun()
 
-    # Optional Manual What-If inputs pre-filled with the latest real-world row
-    overrides = None
-    if mode == "Manual What-If":
-        latest = load_data().iloc[-1]
-        st.subheader("Adjust Macro Indicators (What-If Simulation)")
-        c1, c2, c3, c4 = st.columns(4)
-        overrides = {
-            "gold": c1.number_input("Gold (USD/oz)", value=float(round(latest["gold"], 2)), step=10.0),
-            "dxy": c2.number_input("US Dollar Index (DXY)", value=float(round(latest["dxy"], 2)), step=0.5),
-            "yield_10y": c3.number_input("US 10Y Yield (%)", value=float(round(latest["yield_10y"], 2)), step=0.1),
-            "vix": c4.number_input("VIX Volatility", value=float(round(latest["vix"], 2)), step=1.0),
-            "silver": c1.number_input("Silver (USD/oz)", value=float(round(latest["silver"], 2)), step=0.5),
-            "usdinr": c2.number_input("USD / INR", value=float(round(latest["usdinr"], 2)), step=0.25),
-            "us_gdp": c3.number_input("US Real GDP", value=float(round(latest["us_gdp"], 1)), step=50.0),
-            "core_pce_rate": c4.number_input("Core PCE YoY (%)", value=float(round(latest["core_pce_rate"], 2)), step=0.1),
+    # What-if testing boxes
+    user_inputs = None
+    if input_mode == "Manual What-If":
+        gold_table = read_gold_csv()
+        last_row = gold_table.iloc[-1]
+
+        st.subheader("Change Indicator Values (What-If Testing)")
+        box1, box2, box3, box4 = st.columns(4)
+
+        val_gold = box1.number_input("Gold (USD/oz)", value=round(float(last_row["gold"]), 2), step=10.0)
+        val_dxy = box2.number_input("US Dollar Index (DXY)", value=round(float(last_row["dxy"]), 2), step=0.5)
+        val_yield = box3.number_input("US 10Y Yield (%)", value=round(float(last_row["yield_10y"]), 2), step=0.1)
+        val_vix = box4.number_input("VIX Volatility", value=round(float(last_row["vix"]), 2), step=1.0)
+        val_silver = box1.number_input("Silver (USD/oz)", value=round(float(last_row["silver"]), 2), step=0.5)
+        val_usdinr = box2.number_input("USD / INR", value=round(float(last_row["usdinr"]), 2), step=0.25)
+        val_gdp = box3.number_input("US Real GDP", value=round(float(last_row["us_gdp"]), 1), step=50.0)
+        val_pce = box4.number_input("Core PCE YoY (%)", value=round(float(last_row["core_pce_rate"]), 2), step=0.1)
+
+        user_inputs = {
+            "gold": val_gold,
+            "dxy": val_dxy,
+            "yield_10y": val_yield,
+            "vix": val_vix,
+            "silver": val_silver,
+            "usdinr": val_usdinr,
+            "us_gdp": val_gdp,
+            "core_pce_rate": val_pce,
         }
 
-    res = get_weekly_forecast(overrides=overrides)
-    key = "usd_oz" if currency == "USD / oz" else "inr_10g"
-    curr_key = "current_usd_oz" if currency == "USD / oz" else "current_inr_10g"
-    symbol = "$" if currency == "USD / oz" else "₹"
+    result = predict_next_week(custom_values=user_inputs)
 
-    current_val = res[curr_key]
-    med_val = res["forecast"]["median"][key]
-    low_val = res["forecast"]["low"][key]
-    high_val = res["forecast"]["high"][key]
-    pct_diff = ((med_val - current_val) / current_val) * 100
+    if money_unit == "USD / oz":
+        price_key = "usd_oz"
+        base_key = "current_usd_oz"
+        money_sign = "$"
+    else:
+        price_key = "inr_10g"
+        base_key = "current_inr_10g"
+        money_sign = "₹"
 
-    # KPI Cards
+    base_price = result[base_key]
+    median_price = result["forecast"]["median"][price_key]
+    low_price = result["forecast"]["low"][price_key]
+    high_price = result["forecast"]["high"][price_key]
+    change_pct = ((median_price - base_price) / base_price) * 100
+
+    # --- KPI boxes ---
     st.markdown("---")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(f"Base Close ({res['as_of_date']})", f"{symbol}{current_val:,.2f}")
-    k2.metric("Next Week Forecast", f"{symbol}{med_val:,.2f}", f"{pct_diff:+.2f}%")
-    k3.metric("80% Confidence Band", f"{symbol}{low_val:,.0f} – {symbol}{high_val:,.0f}")
-    k4.metric(f"Best Model ({res['best_model']})", f"{res['metrics']['dir_acc']:.1f}% Dir. Acc.")
+    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
 
-    # Interactive Forecast Chart with Custom Date Range
-    full_df = res["df"]
-    min_date = full_df.index.min().date()
-    max_date = full_df.index.max().date()
-    default_start = max(min_date, (full_df.index.max() - pd.Timedelta(weeks=52)).date())
+    kpi1.metric(f"Base Close ({result['as_of_date']})", f"{money_sign}{base_price:,.2f}")
+    kpi2.metric("Next Week Forecast", f"{money_sign}{median_price:,.2f}", f"{change_pct:+.2f}%")
+    kpi3.metric("80% Confidence Band", f"{money_sign}{low_price:,.0f} - {money_sign}{high_price:,.0f}")
+    kpi4.metric(f"Best Model ({result['best_model']})", f"{result['metrics']['dir_acc']:.1f}% Dir. Acc.")
 
-    d1, d2 = st.columns(2)
-    start_date = d1.date_input("Start Date", value=default_start, min_value=min_date, max_value=max_date)
-    end_date = d2.date_input("End Date", value=max_date, min_value=min_date, max_value=max_date)
 
-    if start_date > end_date:
+    # --- Plotly Chart ---
+    full_table = result["df"]
+    min_day = full_table.index.min().date()
+    max_day = full_table.index.max().date()
+    one_year_back = (full_table.index.max() - pd.Timedelta(weeks=52)).date()
+    default_start = max(min_day, one_year_back)
+
+    date_col1, date_col2 = st.columns(2)
+    start_day = date_col1.date_input("Start Date", value=default_start, min_value=min_day, max_value=max_day)
+    end_day = date_col2.date_input("End Date", value=max_day, min_value=min_day, max_value=max_day)
+
+    if start_day > end_day:
         st.warning("Start Date must be before End Date.")
     else:
-        hist = full_df.loc[pd.Timestamp(start_date):pd.Timestamp(end_date)]
-        y_hist = hist["gold"] if key == "usd_oz" else hist["gold"] * TROY_OZ_TO_10G * hist["usdinr"]
-        next_date = full_df.index[-1] + pd.Timedelta(days=7)
+        filtered_df = full_table.loc[pd.Timestamp(start_day):pd.Timestamp(end_day)]
 
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=hist.index, y=y_hist, mode="lines", name="Actual Weekly Close"))
+        if price_key == "usd_oz":
+            price_series = filtered_df["gold"]
+        else:
+            price_series = filtered_df["gold"] * oz_to_10g * filtered_df["usdinr"]
 
-        # Show next-week forecast when the selected range includes the latest week
-        if end_date >= max_date and not hist.empty:
-            fig.add_trace(go.Scatter(
-                x=[hist.index[-1], next_date],
-                y=[y_hist.iloc[-1], med_val],
+        next_week_day = full_table.index[-1] + pd.Timedelta(days=7)
+
+        chart = go.Figure()
+        # st.line_chart(price_series)   # used st.line_chart first, switched to plotly for forecast marker
+        chart.add_trace(go.Scatter(
+            x=filtered_df.index,
+            y=price_series,
+            mode="lines",
+            name="Actual Weekly Close",
+        ))
+
+        if end_day >= max_day and not filtered_df.empty:
+            chart.add_trace(go.Scatter(
+                x=[filtered_df.index[-1], next_week_day],
+                y=[price_series.iloc[-1], median_price],
                 mode="lines+markers",
                 name="Median Forecast",
                 line=dict(dash="dash", color="orange"),
             ))
-            fig.add_trace(go.Scatter(
-                x=[next_date, next_date],
-                y=[low_val, high_val],
+            chart.add_trace(go.Scatter(
+                x=[next_week_day, next_week_day],
+                y=[low_price, high_price],
                 mode="lines+markers",
                 name="80% Confidence Interval",
                 line=dict(color="red", width=3),
             ))
 
-        fig.update_layout(
-            title=f"Gold Price ({currency}) — {start_date} to {end_date}",
+        chart.update_layout(
+            title=f"Gold Price ({money_unit}) - {start_day} to {end_day}",
             xaxis_title="Date",
-            yaxis_title=currency,
+            yaxis_title=money_unit,
             hovermode="x unified",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        # chart.update_layout(template="plotly_dark")  # looked weird with light background
+        st.plotly_chart(chart, use_container_width=True)
 
-    # Model Benchmark Table
     with st.expander("View Walk-Forward Model Comparison"):
-        comp_df = pd.DataFrame(res["comparison"]).T
-        st.dataframe(comp_df.style.format("{:.5f}"), use_container_width=True)
+        score_df = pd.DataFrame(result["comparison"]).T
+        st.dataframe(score_df.style.format("{:.5f}"), use_container_width=True)

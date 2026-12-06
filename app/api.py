@@ -1,69 +1,89 @@
-
 import os
+from datetime import datetime
 import joblib
 import numpy as np
 import pandas as pd
 
+from src.data_processing import get_and_save_data
+from src.feature_engineering import make_features
+from model_selection.train_model import train_everything
 
-from datetime import datetime
-from src.data_processing import fetch_and_clean_data
-from src.feature_engineering import create_features
-from model_selection.train_model import train_and_save
+csv_file_path = "data/cleaned_data.csv"
+model_file_path = "src/gold_production_pipeline.pkl"
+oz_to_10g = 10.0 / 31.1035  # 1 troy oz = 31.1035 grams
+max_days_old = 30
 
-DATA_PATH = "data/cleaned_data.csv"
-MODEL_PATH = "src/gold_production_pipeline.pkl"
-TROY_OZ_TO_10G = 10.0 / 31.1035
-MAX_MODEL_AGE_DAYS = 30
-
-def load_data(data_path=DATA_PATH):
-    return pd.read_csv(data_path, index_col=0, parse_dates=True)
+# TODO: maybe add st.cache_data later if app becomes slow
 
 
-def load_artifact(model_path=MODEL_PATH):
-    return joblib.load(model_path)
+def read_gold_csv(file_path=csv_file_path):
+    return pd.read_csv(file_path, index_col=0, parse_dates=True)
 
 
-def get_weekly_forecast(overrides=None, data_path=DATA_PATH, model_path=MODEL_PATH):
-    df = load_data(data_path)
-    artifact = load_artifact(model_path)
+def read_saved_model():
+    return joblib.load(model_file_path)
 
-    # Apply manual What-If values to the latest week if provided
-    df_sim = df.copy()
-    if overrides:
-        latest_idx = df_sim.index[-1]
-        for col, val in overrides.items():
-            if col in df_sim.columns:
-                df_sim.loc[latest_idx, col] = val
 
-    feat = create_features(df_sim, include_target=False)
-    latest_X = feat[artifact["features"]].iloc[[-1]]
+def predict_next_week(custom_values=None):
+    gold_df = read_gold_csv()
+    saved_data = read_saved_model()
 
-    last_usd = float(df_sim["gold"].iloc[-1])
-    usdinr = float(df_sim["usdinr"].iloc[-1])
+    # change last row only if user typed custom numbers in What-If tab
+    working_df = gold_df.copy()
+    if custom_values is not None:
+        last_date = working_df.index[-1]
+        for col_name in custom_values:
+            if col_name in working_df.columns:
+                working_df.loc[last_date, col_name] = custom_values[col_name]
 
-    preds = {}
-    for q, label in [(0.10, "low"), (0.50, "median"), (0.90, "high")]:
-        pred_ret = float(artifact["models"][q].predict(latest_X)[0])
-        price_usd = last_usd * np.exp(pred_ret)
-        preds[label] = {
-            "usd_oz": round(price_usd, 2),
-            "inr_10g": round(price_usd * TROY_OZ_TO_10G * usdinr, 2),
-        }
+    all_features_df = make_features(working_df, add_target=False)
+    model_cols = saved_data["features"]
+    latest_row = all_features_df[model_cols].iloc[[-1]]
+    # print("latest_row date:", latest_row.index[-1])
+
+    last_gold_usd = float(working_df["gold"].iloc[-1])
+    last_usdinr = float(working_df["usdinr"].iloc[-1])
+    current_inr_price = last_gold_usd * oz_to_10g * last_usdinr
+
+    model_dict = saved_data["models"]
+
+    # 10% low forecast
+    low_ret = float(model_dict[0.10].predict(latest_row)[0])
+    low_usd = last_gold_usd * np.exp(low_ret)
+    low_inr = low_usd * oz_to_10g * last_usdinr
+
+    # 50% median forecast
+    median_ret = float(model_dict[0.50].predict(latest_row)[0])
+    median_usd = last_gold_usd * np.exp(median_ret)
+    median_inr = median_usd * oz_to_10g * last_usdinr
+
+    # 90% high forecast
+    high_ret = float(model_dict[0.90].predict(latest_row)[0])
+    high_usd = last_gold_usd * np.exp(high_ret)
+    high_inr = high_usd * oz_to_10g * last_usdinr
+
+    forecast_dict = {
+        "low": {"usd_oz": round(low_usd, 2), "inr_10g": round(low_inr, 2)},
+        "median": {"usd_oz": round(median_usd, 2), "inr_10g": round(median_inr, 2)},
+        "high": {"usd_oz": round(high_usd, 2), "inr_10g": round(high_inr, 2)},
+    }
+    # print("DEBUG forecast:", forecast_dict)
 
     return {
-        "df": df_sim,
-        "as_of_date": df_sim.index[-1].strftime("%Y-%m-%d"),
-        "current_usd_oz": round(last_usd, 2),
-        "current_inr_10g": round(last_usd * TROY_OZ_TO_10G * usdinr, 2),
-        "forecast": preds,
-        "best_model": artifact["best_model_name"],
-        "metrics": artifact["metrics"],
-        "comparison": artifact["comparison"],
-        "last_trained_date": artifact["last_trained_date"],
+        "df": working_df,
+        "as_of_date": working_df.index[-1].strftime("%Y-%m-%d"),
+        "current_usd_oz": round(last_gold_usd, 2),
+        "current_inr_10g": round(current_inr_price, 2),
+        "forecast": forecast_dict,
+        "best_model": saved_data["best_model_name"],
+        "metrics": saved_data["metrics"],
+        "comparison": saved_data["comparison"],
+        "last_trained_date": saved_data["last_trained_date"],
     }
 
-def get_model_status(model_path=MODEL_PATH, max_age_days=MAX_MODEL_AGE_DAYS):
-    if not os.path.exists(model_path):
+
+def check_model_info(limit_days=max_days_old):
+    if not os.path.exists(model_file_path):
         return {
             "exists": False,
             "last_trained": None,
@@ -72,28 +92,34 @@ def get_model_status(model_path=MODEL_PATH, max_age_days=MAX_MODEL_AGE_DAYS):
             "is_stale": True,
         }
 
-    artifact = load_artifact(model_path)
-    last_trained = datetime.fromisoformat(artifact["last_trained_date"])
-    age_days = (datetime.now() - last_trained).days
-    days_left = max(0, max_age_days - age_days)
+    saved_data = read_saved_model()
+    trained_dt = datetime.fromisoformat(saved_data["last_trained_date"])
+    age_in_days = (datetime.now() - trained_dt).days
+
+    days_remaining = limit_days - age_in_days
+    if days_remaining < 0:
+        days_remaining = 0
+
+    need_retrain = False
+    if age_in_days >= limit_days:
+        need_retrain = True
 
     return {
         "exists": True,
-        "last_trained": last_trained.strftime("%Y-%m-%d"),
-        "age_days": age_days,
-        "days_left": days_left,
-        "is_stale": age_days >= max_age_days,
+        "last_trained": trained_dt.strftime("%Y-%m-%d"),
+        "age_days": age_in_days,
+        "days_left": days_remaining,
+        "is_stale": need_retrain,
     }
 
 
-def retrain_pipeline():
-    fetch_and_clean_data(save_path=DATA_PATH)
-    return train_and_save(data_path=DATA_PATH, model_path=MODEL_PATH)
+def run_retrain():
+    get_and_save_data(output_file=csv_file_path)
+    return train_everything(data_file=csv_file_path, model_file=model_file_path)
 
-
-def check_and_retrain_if_stale(max_age_days=MAX_MODEL_AGE_DAYS):
-    status = get_model_status(max_age_days=max_age_days)
-    if status["is_stale"]:
-        retrain_pipeline()
+def retrain_if_needed(limit_days=max_days_old):
+    info = check_model_info(limit_days=limit_days)
+    if info["is_stale"] == True:
+        run_retrain()
         return True
     return False

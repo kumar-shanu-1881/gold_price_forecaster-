@@ -1,50 +1,52 @@
 import os
 import sys
 
-# Allow importing from the src/ folder in the project root
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+# quick fix for ModuleNotFoundError when running streamlit from app folder
+parent_folder = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if parent_folder not in sys.path:
+    sys.path.append(parent_folder)
 
 import streamlit as st
-from about import render_about
-from api import check_and_retrain_if_stale, get_model_status, retrain_pipeline
-from main_ui import render_main_ui
-from tech_stack import render_tech_stack
+from about import show_about_page
+from api import check_model_info, retrain_if_needed, run_retrain
+from main_ui import show_dashboard
+from tech_stack import show_tech_stack
 
 st.set_page_config(page_title="Weekly Gold Price Forecaster", layout="wide")
 
-# Auto-check once per session on startup
+# run auto-check only 1 time when session starts
 if "retrain_checked" not in st.session_state:
-    status = get_model_status()
-    if status["is_stale"]:
-        with st.spinner("Model is over 30 days old. Fetching fresh data and retraining..."):
-            check_and_retrain_if_stale()
-        st.toast("Model automatically retrained with the latest market data!")
+    model_info = check_model_info()
+    if model_info["is_stale"] == True:
+        with st.spinner("Model is over 30 days old, fetching new data and retraining..."):
+            retrain_if_needed()
+        st.toast("Model updated with latest data!")
     st.session_state["retrain_checked"] = True
 
-# Sidebar Navigation
-page = st.sidebar.radio("Navigation", ["Forecast Dashboard", "Tech Stack", "About"])
 
-# Sidebar Model Health & Manual Retrain
+selected_page = st.sidebar.radio("Navigation", ["Forecast Dashboard", "Tech Stack", "About"])
+
 st.sidebar.markdown("---")
 st.sidebar.subheader("Model Status")
-status = get_model_status()
+model_info = check_model_info()
+# st.sidebar.write("Debug age:", model_info["age_days"])
 
-if status["exists"]:
-    st.sidebar.write(f"**Last Trained:** {status['last_trained']}")
-    st.sidebar.write(f"**Next Auto-Retrain:** in {status['days_left']} days")
+if model_info["exists"] == True:
+    st.sidebar.write(f"**Last Trained:** {model_info['last_trained']}")
+    st.sidebar.write(f"**Next Auto-Retrain:** in {model_info['days_left']} days")
 else:
     st.sidebar.warning("No trained model found.")
 
 if st.sidebar.button("Force Retrain Now"):
-    with st.spinner("Fetching latest data and re-benchmarking models..."):
-        retrain_pipeline()
-    st.sidebar.success("Model retrained!")
+    with st.spinner("Downloading latest data and retraining..."):
+        run_retrain()
+    st.sidebar.success("Done! Model retrained.")
     st.rerun()
 
-# Page Routing
-if page == "Forecast Dashboard":
-    render_main_ui()
-elif page == "Tech Stack":
-    render_tech_stack()
+
+if selected_page == "Forecast Dashboard":
+    show_dashboard()
+elif selected_page == "Tech Stack":
+    show_tech_stack()
 else:
-    render_about()
+    show_about_page()

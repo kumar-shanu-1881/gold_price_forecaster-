@@ -1,15 +1,15 @@
 import streamlit as st
 
 
-def render_about():
+def show_about_page():
     st.title("About This Project")
     st.markdown("""
-    This application forecasts next week's gold price using multivariate macroeconomic indicators rather than relying on raw historical prices alone.
+    This app predicts next week's gold price using market indicators and US economic data instead of just looking at past gold prices.
 
-    ### Key Design Choices
-    1. **Predicting Log Returns:** Financial prices behave like a random walk. Predicting weekly log returns ($r_{t+1} = \\ln(P_{t+1}/P_t)$) keeps the target stationary and avoids naive lag-copying.
-    2. **Zero Lookahead Bias:** Quarterly GDP and monthly Core PCE data are forward-filled onto weekly Friday dates so the model only uses information available at that time.
-    3. **Automated Model Selection:** The training pipeline benchmarks XGBoost, LightGBM, and Linear Quantile Regression, deploying whichever achieves the lowest walk-forward RMSE.
+    ### Main Ideas Used
+    1. **Predicting Log Returns:** Gold price keeps going up and down like a random walk. So instead of predicting the raw price directly, the model predicts next week's log return and then converts it back to price.
+    2. **No Future Data Leakage:** Quarterly GDP and monthly Core PCE inflation are forward-filled to weekly Friday dates so the model only sees data that was already out at that time.
+    3. **Auto Model Selection:** The training script tests XGBoost, LightGBM, and Linear Quantile Regression, and saves whichever gets the lowest RMSE.
 
-    *Disclaimer: This tool is for educational and analytical purposes only and is not financial advice.*
+    *Disclaimer: This project is only for learning and practice, not financial advice.*
     """)

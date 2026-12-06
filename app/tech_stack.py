@@ -1,7 +1,8 @@
 import streamlit as st
 
+# notes for tech stack tab
 
-def render_tech_stack():
+def show_tech_stack():
     st.title("Tech Stack & Architecture")
 
     st.subheader("Data Sources")
@@ -10,15 +11,15 @@ def render_tech_stack():
     - **FRED (Federal Reserve Economic Data):** US Real GDP (`GDPC1`) and Core PCE Inflation (`PCEPILFE`).
     """)
 
-    st.subheader("Modeling & Validation")
+    st.subheader("Models & Testing")
     st.markdown("""
-    - **Candidate Models:** XGBoost, LightGBM, and Linear Quantile Regressor.
-    - **Uncertainty Estimation:** Quantile regression at $\\alpha = 0.10, 0.50, 0.90$ for an 80% prediction interval.
-    - **Validation:** 5-fold Walk-Forward Validation (`TimeSeriesSplit`) benchmarked against a Naive Random Walk.
+    - **Models Tested:** XGBoost, LightGBM, and Linear Quantile Regressor.
+    - **Prediction Range:** Quantile regression at 0.10, 0.50, and 0.90 to get an 80% range.
+    - **Validation:** 5-fold `TimeSeriesSplit` compared against a simple zero-return baseline.
     """)
 
-    st.subheader("Application Layer")
+    st.subheader("App & Saving")
     st.markdown("""
-    - **Frontend & Routing:** Streamlit + Plotly
-    - **Serialization:** Joblib (`src/gold_production_pipeline.pkl`)
+    - **Frontend:** Streamlit and Plotly
+    - **Model Saving:** Joblib (`src/gold_production_pipeline.pkl`)
     """)
