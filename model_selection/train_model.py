@@ -1,8 +1,12 @@
 import os
+import sys
 
-os.chdir(r"C:\Users\bnsah\OneDrive\文档\PROJECTS(FINAL)\gold_price_forcast")
-
-print(os.getcwd())
+# fixing path error when running directly from vscode
+project_folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.getcwd() != project_folder:
+    os.chdir(project_folder)
+if project_folder not in sys.path:
+    sys.path.append(project_folder)
 
 from datetime import datetime
 import joblib
@@ -15,19 +19,20 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
-from src.feature_engineering import create_features
+# from sklearn.ensemble import RandomForestRegressor   # tried earlier, doesn't give 10%/90% quantiles directly
+
+from src.feature_engineering import make_features
+
+quantile_list = [0.10, 0.50, 0.90]
+csv_file_path = "data/cleaned_data.csv"
+saved_model_path = "src/gold_production_pipeline.pkl"
 
 
-QUANTILES = [0.10, 0.50, 0.90]
-DATA_PATH = "data/cleaned_data.csv"
-MODEL_PATH = "src/gold_production_pipeline.pkl"
-
-
-def build_model(model_name, alpha):
-    if model_name == "XGBoost":
+def get_model(model_type, q_value):
+    if model_type == "XGBoost":
         return XGBRegressor(
             objective="reg:quantileerror",
-            quantile_alpha=alpha,
+            quantile_alpha=q_value,
             n_estimators=200,
             max_depth=3,
             learning_rate=0.03,
@@ -35,10 +40,10 @@ def build_model(model_name, alpha):
             colsample_bytree=0.8,
             random_state=42,
         )
-    elif model_name == "LightGBM":
+    elif model_type == "LightGBM":
         return LGBMRegressor(
             objective="quantile",
-            alpha=alpha,
+            alpha=q_value,
             n_estimators=200,
             max_depth=3,
             learning_rate=0.03,
@@ -47,88 +52,110 @@ def build_model(model_name, alpha):
             random_state=42,
             verbose=-1,
         )
-    elif model_name == "LinearQuantile":
-        return make_pipeline(
+    elif model_type == "LinearQuantile":
+        # LinearQuantile needs scaling otherwise solver complains
+        linear_pipe = make_pipeline(
             StandardScaler(),
-            QuantileRegressor(quantile=alpha, alpha=0.01, solver="highs"),
+            QuantileRegressor(quantile=q_value, alpha=0.01, solver="highs"),
         )
-    raise ValueError(f"Unknown model: {model_name}")
+        return linear_pipe
+    else:
+        raise ValueError("Model name not valid: " + str(model_type))
 
+def check_model_score(model_type, x_data, y_data):
+    splitter = TimeSeriesSplit(n_splits=5)
 
+    rmse_list = []
+    naive_rmse_list = []
+    dir_acc_list = []
 
+    fold_no = 1
+    for train_idx, test_idx in splitter.split(x_data):
+        x_train = x_data.iloc[train_idx]
+        y_train = y_data.iloc[train_idx]
+        x_test = x_data.iloc[test_idx]
+        y_test = y_data.iloc[test_idx]
 
-def evaluate_model(model_name, X, y):
-    tscv = TimeSeriesSplit(n_splits=5)
-    rmses, naive_rmses, dir_accs = [], [], []
+        temp_model = get_model(model_type, 0.50)
+        temp_model.fit(x_train, y_train)
+        pred_vals = temp_model.predict(x_test)
 
-    for train_idx, test_idx in tscv.split(X):
-        model = build_model(model_name, alpha=0.50)
-        model.fit(X.iloc[train_idx], y.iloc[train_idx])
-        preds = model.predict(X.iloc[test_idx])
+        fold_rmse = np.sqrt(mean_squared_error(y_test, pred_vals))
+        rmse_list.append(fold_rmse)
+        # print("fold", fold_no, "rmse:", round(fold_rmse, 5))
 
-        actual = y.iloc[test_idx]
-        rmses.append(np.sqrt(mean_squared_error(actual, preds)))
-        naive_rmses.append(np.sqrt(mean_squared_error(actual, np.zeros_like(actual))))
-        dir_accs.append(np.mean(np.sign(preds) == np.sign(actual)))
+        # baseline = always predict 0 return
+        zero_preds = np.zeros_like(y_test)
+        naive_rmse = np.sqrt(mean_squared_error(y_test, zero_preds))
+        naive_rmse_list.append(naive_rmse)
 
-    mean_rmse = float(np.mean(rmses))
-    mean_naive = float(np.mean(naive_rmses))
+        same_sign = np.sign(pred_vals) == np.sign(y_test)
+        dir_acc_list.append(np.mean(same_sign))
+        fold_no = fold_no + 1
+
+    avg_rmse = float(np.mean(rmse_list))
+    avg_naive = float(np.mean(naive_rmse_list))
+    theil_u = float(avg_rmse / avg_naive)
+    avg_dir_acc = float(np.mean(dir_acc_list) * 100)
 
     return {
-        "rmse": mean_rmse,
-        "naive_rmse": mean_naive,
-        "theils_u": float(mean_rmse / mean_naive),
-        "dir_acc": float(np.mean(dir_accs) * 100),
+        "rmse": avg_rmse,
+        "naive_rmse": avg_naive,
+        "theils_u": theil_u,
+        "dir_acc": avg_dir_acc,
     }
 
 
+def train_everything(data_file=csv_file_path, model_file=saved_model_path):
+    gold_df = pd.read_csv(data_file, index_col=0, parse_dates=True)
+    feat_df = make_features(gold_df, add_target=True)
 
+    input_x = feat_df.drop(columns=["target_next_wk_ret"])
+    target_y = feat_df["target_next_wk_ret"]
 
-def train_and_save(data_path=DATA_PATH, model_path=MODEL_PATH):
-    df = pd.read_csv(data_path, index_col=0, parse_dates=True)
-    feat = create_features(df, include_target=True)
+    # STEP 1: compare all 3 models
+    model_names = ["XGBoost", "LightGBM", "LinearQuantile"]
+    all_scores = {}
 
-    X = feat.drop(columns=["target_next_wk_ret"])
-    y = feat["target_next_wk_ret"]
+    for name in model_names:
+        print("Testing:", name)
+        all_scores[name] = check_model_score(name, input_x, target_y)
 
-    # 1. Benchmark all 3 candidate models
-    candidates = ["XGBoost", "LightGBM", "LinearQuantile"]
-    comparison = {}
-    for name in candidates:
-        comparison[name] = evaluate_model(name, X, y)
+    # step 2 - pick model with smallest rmse
+    winner_name = ""
+    smallest_rmse = 999999.0
+    for name in model_names:
+        if all_scores[name]["rmse"] < smallest_rmse:
+            smallest_rmse = all_scores[name]["rmse"]
+            winner_name = name
 
-    # 2. Pick the model with the lowest walk-forward RMSE
-    best_name = min(comparison, key=lambda name: comparison[name]["rmse"])
+    # step 3: retrain winner on all rows for 10%, 50%, 90%
+    final_models = {}
+    for q_val in quantile_list:
+        model_obj = get_model(winner_name, q_val)
+        model_obj.fit(input_x, target_y)
+        final_models[q_val] = model_obj
 
-    # 3. Train final 10%, 50%, and 90% quantile models using the winner
-    models = {}
-    for q in QUANTILES:
-        m = build_model(best_name, alpha=q)
-        m.fit(X, y)
-        models[q] = m
-
-    artifact = {
-        "best_model_name": best_name,
-        "models": models,
-        "features": list(X.columns),
-        "metrics": comparison[best_name],
-        "comparison": comparison,
+    saved_data = {
+        "best_model_name": winner_name,
+        "models": final_models,
+        "features": list(input_x.columns),
+        "metrics": all_scores[winner_name],
+        "comparison": all_scores,
         "last_trained_date": datetime.now().isoformat(),
     }
 
-    joblib.dump(artifact, model_path)
-    return artifact
-
-
+    joblib.dump(saved_data, model_file)
+    return saved_data
 
 
 if __name__ == "__main__":
-    result = train_and_save()
+    output_info = train_everything()
 
-    print("\n--- Walk-Forward Model Comparison ---")
-    comp_df = pd.DataFrame(result["comparison"]).T
-    print(comp_df.round(5))
+    print("\n--- Walk-Forward Results ---")
+    score_table = pd.DataFrame(output_info["comparison"]).T
+    print(score_table.round(5))
 
-    print(f"\nSelected Best Model: {result['best_model_name']}")
-    print(f"Saved pipeline to:   {MODEL_PATH}")
-    print(f"Last trained:        {result['last_trained_date']}")
+    print("\nWinner:", output_info["best_model_name"])
+    print("Saved to:", saved_model_path)
+    print("Time:", output_info["last_trained_date"])
