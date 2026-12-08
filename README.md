@@ -1,5 +1,6 @@
 # 🪙 Weekly Gold Price Forecaster
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://goldpriceforecaster.streamlit.app/)
 ![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)
 ![Streamlit](https://img.shields.io/badge/Streamlit-Web%20App-FF4B4B.svg)
 ![XGBoost](https://img.shields.io/badge/XGBoost-Quantile%20ML-blue.svg)
@@ -7,6 +8,8 @@
 ![Scikit-Learn](https://img.shields.io/badge/scikit--learn-ML-orange.svg)
 ![Plotly](https://img.shields.io/badge/Plotly-Interactive%20Charts-3F4F75.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
+
+**🌐 Live Demo:** [https://goldpriceforecaster.streamlit.app/](https://goldpriceforecaster.streamlit.app/)
 
 A machine learning–powered web application that forecasts **next week's gold price** along with an **80% confidence interval** using global market indicators and US macroeconomic data. Instead of predicting raw gold prices directly (which behave like a non-stationary random walk), the pipeline predicts **next week's log return** across the 10th, 50th, and 90th quantiles and converts the forecasts into **USD / oz** and **INR / 10g**.
 
@@ -375,7 +378,7 @@ In **Manual What-If** mode, the dashboard pre-fills the latest weekly market & m
 - Rolling / expanding window hyperparameter tuning
 - Multi-horizon forecasting (1-week, 2-week, 4-week)
 - Automated CI/CD scheduled weekly data refresh & model retraining
-- Docker containerization and cloud deployment (Render / Streamlit Cloud / AWS)
+- Docker containerization and additional cloud deployment (Render / AWS)
 - Backtesting dashboard with cumulative strategy & interval coverage metrics (`q10–q90` hit rate)
 
 ---
